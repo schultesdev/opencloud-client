@@ -10,6 +10,7 @@ use url::Url;
 use crate::callback::{Callback, CallbackListener};
 use crate::discovery::{self, ProviderEndpoints};
 use crate::error::AuthError;
+use crate::options::LoginOptions;
 use crate::pkce::{Pkce, random_urlsafe};
 use crate::store::TokenStore;
 use crate::token::TokenSet;
@@ -28,7 +29,7 @@ pub const DEFAULT_LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 pub struct AuthClient {
     http: reqwest::Client,
     server: Url,
-    client_id: String,
+    options: LoginOptions,
     scopes: String,
     endpoints: ProviderEndpoints,
     /// Endpoints after a successful discovery (merged over `endpoints`).
@@ -39,11 +40,22 @@ impl AuthClient {
     /// Creates a client for the given server with the OpenCloud desktop
     /// `client_id` ([`crate::DEFAULT_CLIENT_ID`]).
     pub fn new(server_url: &str) -> Result<Self, AuthError> {
-        Self::with_client_id(server_url, crate::DEFAULT_CLIENT_ID)
+        Self::with_options(server_url, LoginOptions::default())
     }
 
     /// Creates a client with a custom OAuth client id.
     pub fn with_client_id(server_url: &str, client_id: &str) -> Result<Self, AuthError> {
+        Self::with_options(
+            server_url,
+            LoginOptions {
+                client_id: client_id.to_owned(),
+                ..LoginOptions::default()
+            },
+        )
+    }
+
+    /// Creates a client with application-specific login settings.
+    pub fn with_options(server_url: &str, options: LoginOptions) -> Result<Self, AuthError> {
         let server = Url::parse(server_url)
             .map_err(|err| AuthError::invalid_server(server_url, err.to_string()))?;
         if !matches!(server.scheme(), "http" | "https") || server.host_str().is_none() {
@@ -59,7 +71,7 @@ impl AuthClient {
             http,
             endpoints: ProviderEndpoints::fallback(&server),
             server,
-            client_id: client_id.to_string(),
+            options,
             scopes: crate::DEFAULT_SCOPES.to_string(),
             discovered: Default::default(),
         })
@@ -135,7 +147,7 @@ impl AuthClient {
         let mut url = Url::parse(endpoint)
             .map_err(|err| AuthError::invalid_server(endpoint, err.to_string()))?;
         url.query_pairs_mut().extend_pairs([
-            ("client_id", self.client_id.as_str()),
+            ("client_id", self.options.client_id.as_str()),
             ("response_type", "code"),
             ("scope", self.scopes.as_str()),
             ("redirect_uri", redirect_uri),
@@ -157,7 +169,7 @@ impl AuthClient {
             ("grant_type".to_string(), "authorization_code".to_string()),
             ("code".to_string(), code.to_string()),
             ("redirect_uri".to_string(), redirect_uri.to_string()),
-            ("client_id".to_string(), self.client_id.clone()),
+            ("client_id".to_string(), self.options.client_id.clone()),
             ("code_verifier".to_string(), code_verifier.to_string()),
         ];
         self.token_request(&form).await
@@ -168,7 +180,7 @@ impl AuthClient {
         let form = [
             ("grant_type".to_string(), "refresh_token".to_string()),
             ("refresh_token".to_string(), refresh_token.to_string()),
-            ("client_id".to_string(), self.client_id.clone()),
+            ("client_id".to_string(), self.options.client_id.clone()),
         ];
         self.token_request(&form).await
     }
@@ -183,7 +195,7 @@ impl AuthClient {
         let form = [
             ("token".to_string(), refresh_token.to_string()),
             ("token_type_hint".to_string(), "refresh_token".to_string()),
-            ("client_id".to_string(), self.client_id.clone()),
+            ("client_id".to_string(), self.options.client_id.clone()),
         ];
         let response = self.http.post(endpoint).form(&form).send().await?;
         if response.status().is_success() {
@@ -223,13 +235,12 @@ impl AuthClient {
 
         let pkce = Pkce::new();
         let state = random_urlsafe(16);
-        let listener = CallbackListener::bind().await?;
+        let listener = CallbackListener::bind()
+            .await?
+            .with_app_name(&self.options.app_name);
         let redirect_uri = listener.redirect_uri();
         let authorize_url = client.authorize_url(&redirect_uri, &pkce, &state)?;
-        if open_browser {
-            webbrowser::open(authorize_url.as_str())
-                .map_err(|err| AuthError::Browser(err.to_string()))?;
-        }
+        self.options.present(&authorize_url, open_browser)?;
 
         let callback = listener.wait_for_state(timeout, &state).await?;
         let code = validate_callback(&callback, &state)?;

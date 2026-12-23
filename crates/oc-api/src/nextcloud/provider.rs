@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use oc_auth::{AppPasswordManager, TokenStore};
+use oc_auth::{AppPasswordManager, LoginOptions, TokenStore};
 use oc_storage::{
     BoxFuture, RemoteStorage, StorageError, StorageProvider, StorageQuota, StorageResult,
     StorageRoot,
@@ -29,11 +29,23 @@ impl<S: TokenStore + 'static> NextcloudProvider<S> {
     /// Creates the provider for `account_id` at `server_url`; the app
     /// password lives in `store`.
     pub fn new(server_url: &str, store: S, account_id: &str) -> Result<Self, ApiError> {
+        Self::with_options(server_url, store, account_id, LoginOptions::default())
+    }
+
+    /// Like [`Self::new`], with application-specific login settings.
+    pub fn with_options(
+        server_url: &str,
+        store: S,
+        account_id: &str,
+        options: LoginOptions,
+    ) -> Result<Self, ApiError> {
         let server = parse_server_url(server_url)?;
         Ok(Self {
             server_url: server_url.to_owned(),
             server,
-            manager: Arc::new(AppPasswordManager::new(server_url, store, account_id)?),
+            manager: Arc::new(AppPasswordManager::with_options(
+                server_url, store, account_id, options,
+            )?),
         })
     }
 

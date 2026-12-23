@@ -18,10 +18,11 @@ use url::Url;
 
 use crate::discovery::below;
 use crate::error::AuthError;
+use crate::options::LoginOptions;
 use crate::store::TokenStore;
 
-/// Device name shown in the user's Nextcloud security settings (sent as
-/// `User-Agent` when the login flow starts).
+/// Default device name shown in the user's Nextcloud security settings (sent
+/// as `User-Agent` when the login flow starts); see [`LoginOptions`].
 pub const NEXTCLOUD_DEVICE_NAME: &str = "OpenCloud Sync";
 
 /// Default interval between two polls of the login flow.
@@ -103,12 +104,23 @@ pub struct AppPasswordManager<S: TokenStore> {
     store: Arc<S>,
     account_id: String,
     poll_interval: Duration,
+    options: LoginOptions,
     state: Mutex<CredentialState>,
 }
 
 impl<S: TokenStore + 'static> AppPasswordManager<S> {
     /// Creates the manager for `account_id` at `server_url`.
     pub fn new(server_url: &str, store: S, account_id: &str) -> Result<Self, AuthError> {
+        Self::with_options(server_url, store, account_id, LoginOptions::default())
+    }
+
+    /// Like [`Self::new`], with application-specific login settings.
+    pub fn with_options(
+        server_url: &str,
+        store: S,
+        account_id: &str,
+        options: LoginOptions,
+    ) -> Result<Self, AuthError> {
         let server = Url::parse(server_url)
             .map_err(|err| AuthError::invalid_server(server_url, err.to_string()))?;
         if !matches!(server.scheme(), "http" | "https") || server.host_str().is_none() {
@@ -119,7 +131,7 @@ impl<S: TokenStore + 'static> AppPasswordManager<S> {
         }
         let http = reqwest::Client::builder()
             .timeout(crate::DEFAULT_HTTP_TIMEOUT)
-            .user_agent(NEXTCLOUD_DEVICE_NAME)
+            .user_agent(options.app_name.as_str())
             .build()?;
         Ok(Self {
             server,
@@ -127,6 +139,7 @@ impl<S: TokenStore + 'static> AppPasswordManager<S> {
             store: Arc::new(store),
             account_id: account_id.to_owned(),
             poll_interval: DEFAULT_POLL_INTERVAL,
+            options,
             state: Mutex::new(CredentialState::Unknown),
         })
     }
@@ -198,10 +211,7 @@ impl<S: TokenStore + 'static> AppPasswordManager<S> {
             .map_err(|err| AuthError::LoginFlow(format!("invalid login flow answer: {err}")))?;
         let login_url = self.checked_url(&start.login)?;
         let poll_url = self.checked_url(&start.poll.endpoint)?;
-        if open_browser {
-            webbrowser::open(login_url.as_str())
-                .map_err(|err| AuthError::Browser(err.to_string()))?;
-        }
+        self.options.present(&login_url, open_browser)?;
 
         let deadline = Instant::now() + timeout;
         let result = loop {

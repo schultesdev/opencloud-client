@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use oc_auth::{AuthClient, TokenManager, TokenStore};
+use oc_auth::{AuthClient, LoginOptions, TokenManager, TokenStore};
 use oc_storage::{
     BoxFuture, RemoteStorage, StorageError, StorageProvider, StorageQuota, StorageResult,
     StorageRoot,
@@ -28,7 +28,17 @@ impl<S: TokenStore + 'static> OpenCloudProvider<S> {
     /// Creates the provider for `account_id` at `server_url`; the refresh
     /// token lives in `store`.
     pub fn new(server_url: &str, store: S, account_id: &str) -> Result<Self, ApiError> {
-        let auth = AuthClient::new(server_url)?;
+        Self::with_options(server_url, store, account_id, LoginOptions::default())
+    }
+
+    /// Like [`Self::new`], with application-specific login settings.
+    pub fn with_options(
+        server_url: &str,
+        store: S,
+        account_id: &str,
+        options: LoginOptions,
+    ) -> Result<Self, ApiError> {
+        let auth = AuthClient::with_options(server_url, options)?;
         Ok(Self {
             server_url: server_url.to_owned(),
             manager: Arc::new(TokenManager::new(auth, store, account_id)),

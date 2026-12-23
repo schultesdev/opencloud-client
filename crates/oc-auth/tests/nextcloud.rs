@@ -4,9 +4,10 @@
 // Test helpers may use unwrap/expect just like the test functions.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use oc_auth::{AppPasswordManager, AuthError, InMemoryTokenStore, TokenStore};
+use oc_auth::{AppPasswordManager, AuthError, InMemoryTokenStore, LoginOptions, TokenStore};
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -192,4 +193,56 @@ async fn logout_succeeds_while_the_server_is_unreachable() {
         AppPasswordManager::new("http://127.0.0.1:9", store.clone(), ACCOUNT).expect("manager");
     manager.logout().await.expect("logout");
     assert!(store.load_refresh_token(ACCOUNT).expect("load").is_none());
+}
+
+#[tokio::test]
+async fn login_options_set_the_device_name_and_report_the_login_url() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/index.php/login/v2"))
+        .and(header("User-Agent", "Other App"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "poll": {
+                "token": "poll-token",
+                "endpoint": format!("{}/login/v2/poll", server.uri()),
+            },
+            "login": format!("{}/login/v2/flow/abc", server.uri()),
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/login/v2/poll"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "server": server.uri(),
+            "loginName": "alice",
+            "appPassword": "app-secret",
+        })))
+        .mount(&server)
+        .await;
+
+    let seen = Arc::new(Mutex::new(None));
+    let hook_seen = seen.clone();
+    let options = LoginOptions {
+        app_name: "Other App".into(),
+        on_login_url: Some(Arc::new(move |url| {
+            *hook_seen.lock().unwrap() = Some(url.to_string());
+        })),
+        ..LoginOptions::default()
+    };
+    AppPasswordManager::with_options(
+        &server.uri(),
+        InMemoryTokenStore::default(),
+        ACCOUNT,
+        options,
+    )
+    .expect("manager")
+    .with_poll_interval(Duration::from_millis(10))
+    .login(false, Duration::from_secs(5))
+    .await
+    .expect("login");
+    assert_eq!(
+        seen.lock().unwrap().as_deref(),
+        Some(format!("{}/login/v2/flow/abc", server.uri()).as_str())
+    );
 }

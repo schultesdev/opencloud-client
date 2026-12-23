@@ -140,10 +140,31 @@ async fn callback_listener_catches_code_and_state() {
         .await
         .expect("redirect");
     assert!(response.status().is_success());
+    let page = response.text().await.expect("page");
+    assert!(page.contains("<title>OpenCloud Sync</title>"));
+    assert!(page.contains("Anmeldung erfolgreich"));
 
     let callback = handle.await.expect("join").expect("callback");
     assert_eq!(callback.code.as_deref(), Some("abc123"));
     assert_eq!(callback.state.as_deref(), Some("s1"));
+}
+
+#[tokio::test]
+async fn callback_page_shows_a_custom_app_name() {
+    let listener = CallbackListener::bind()
+        .await
+        .expect("bind")
+        .with_app_name("Other App");
+    let redirect_uri = listener.redirect_uri();
+    let handle = tokio::spawn(async move { listener.wait(Duration::from_secs(10)).await });
+    let page = reqwest::get(format!("{redirect_uri}?code=c&state=s"))
+        .await
+        .expect("redirect")
+        .text()
+        .await
+        .expect("page");
+    assert!(page.contains("<title>Other App</title>"));
+    handle.await.expect("join").expect("callback");
 }
 
 #[tokio::test]

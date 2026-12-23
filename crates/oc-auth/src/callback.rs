@@ -49,6 +49,7 @@ impl Callback {
 pub struct CallbackListener {
     listener: TcpListener,
     port: u16,
+    app_name: String,
 }
 
 impl CallbackListener {
@@ -56,7 +57,17 @@ impl CallbackListener {
     pub async fn bind() -> Result<Self, AuthError> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
-        Ok(Self { listener, port })
+        Ok(Self {
+            listener,
+            port,
+            app_name: crate::NEXTCLOUD_DEVICE_NAME.to_owned(),
+        })
+    }
+
+    /// Overrides the application name in the page titles.
+    pub fn with_app_name(mut self, app_name: &str) -> Self {
+        self.app_name = app_name.to_owned();
+        self
     }
 
     /// Redirect URI to use in the authorization request.
@@ -107,8 +118,9 @@ impl CallbackListener {
                     let (stream, _) = accepted?;
                     let found = found_tx.clone();
                     let expected = expected_state.clone();
+                    let app_name = self.app_name.clone();
                     tokio::spawn(async move {
-                        if let Some(callback) = handle(stream, expected.as_deref()).await {
+                        if let Some(callback) = handle(stream, expected.as_deref(), &app_name).await {
                             let _ = found.send(callback);
                         }
                     });
@@ -121,7 +133,11 @@ impl CallbackListener {
 /// Reads one HTTP request, answers it, and returns the authorization
 /// response it carries — `None` for anything else (other paths or
 /// methods, no OAuth parameters, a foreign `state`).
-async fn handle(mut stream: TcpStream, expected_state: Option<&str>) -> Option<Callback> {
+async fn handle(
+    mut stream: TcpStream,
+    expected_state: Option<&str>,
+    app_name: &str,
+) -> Option<Callback> {
     let head = read_request_head(&mut stream).await.ok()?;
     let mut parts = head.split(' ');
     let method = parts.next().unwrap_or_default();
@@ -142,25 +158,33 @@ async fn handle(mut stream: TcpStream, expected_state: Option<&str>) -> Option<C
         return None;
     }
     if expected_state.is_some_and(|expected| callback.state.as_deref() != Some(expected)) {
-        respond(&mut stream, 400, "Bad Request", FOREIGN_PAGE).await;
+        respond(&mut stream, 400, "Bad Request", &page(app_name, FOREIGN)).await;
         return None;
     }
     if callback.error.is_some() {
-        respond(&mut stream, 200, "OK", FAILURE_PAGE).await;
+        respond(&mut stream, 200, "OK", &page(app_name, FAILURE)).await;
     } else {
-        respond(&mut stream, 200, "OK", SUCCESS_PAGE).await;
+        respond(&mut stream, 200, "OK", &page(app_name, SUCCESS)).await;
     }
     Some(callback)
 }
 
+/// Wraps a page body into a document titled with the application name.
+fn page(app_name: &str, body: &str) -> String {
+    format!(
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{app_name}</title></head><body>{body}</body></html>"
+    )
+}
+
 /// Page for a refused or failed login.
-const FAILURE_PAGE: &str = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>OpenCloud Sync</title></head><body><h1>Anmeldung nicht abgeschlossen</h1><p>Die Anmeldung wurde abgelehnt oder ist fehlgeschlagen. Dieses Fenster kann geschlossen werden.</p></body></html>";
+const FAILURE: &str = "<h1>Anmeldung nicht abgeschlossen</h1><p>Die Anmeldung wurde abgelehnt oder ist fehlgeschlagen. Dieses Fenster kann geschlossen werden.</p>";
 
 /// Page for a request that does not belong to the running login.
-const FOREIGN_PAGE: &str = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>OpenCloud Sync</title></head><body><h1>Unbekannte Anmeldung</h1><p>Diese Antwort gehört nicht zur laufenden Anmeldung.</p></body></html>";
+const FOREIGN: &str =
+    "<h1>Unbekannte Anmeldung</h1><p>Diese Antwort gehört nicht zur laufenden Anmeldung.</p>";
 
 /// Success page shown in the browser after the redirect.
-const SUCCESS_PAGE: &str = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>OpenCloud Sync</title></head><body><h1>Anmeldung erfolgreich</h1><p>Dieses Fenster kann geschlossen werden; die Synchronisation wird fortgesetzt.</p></body></html>";
+const SUCCESS: &str = "<h1>Anmeldung erfolgreich</h1><p>Dieses Fenster kann geschlossen werden; die Synchronisation wird fortgesetzt.</p>";
 
 /// Reads the request head (request line + headers) up to `\r\n\r\n`.
 async fn read_request_head(stream: &mut TcpStream) -> Result<String, AuthError> {

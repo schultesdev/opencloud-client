@@ -14,6 +14,13 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **oc-auth/oc-api: `LoginOptions`** — App-Name (Nextcloud-Gerätename, Titel
+  der Callback-Seiten), OIDC-Client-ID und ein Hook für die Login-URL sind
+  einstellbar, damit andere Anwendungen die Crates nutzen können. Die
+  Vorgaben entsprechen dem bisherigen Verhalten.
+
 ## [0.3.0] - 2026-11-20
 
 ### Fixed

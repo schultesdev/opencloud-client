@@ -27,6 +27,7 @@ mod discovery;
 mod error;
 mod manager;
 mod nextcloud;
+mod options;
 mod pkce;
 mod store;
 mod token;
@@ -39,6 +40,7 @@ pub use manager::TokenManager;
 pub use nextcloud::{
     AppPassword, AppPasswordManager, DEFAULT_POLL_INTERVAL, NEXTCLOUD_DEVICE_NAME,
 };
+pub use options::{LoginOptions, LoginUrlHook};
 pub use pkce::{Pkce, generate_verifier, s256};
 pub use store::{InMemoryTokenStore, KeyringStore, TokenStore};
 pub use token::TokenSet;
